@@ -2,6 +2,9 @@ const { app, BrowserWindow, WebContentsView, ipcMain, Menu, Tray, globalShortcut
 const path = require("path");
 const { comboFromInput, toAccelerator } = require("./keys");
 
+// TRIK 1: Set folder data khusus agar bersih dari cache Electron lama
+app.setPath('userData', path.join(app.getPath('appData'), 'MenuAI-Custom-Profile'));
+
 // Situs seperti Google menolak browser yang mengaku "Electron", jadi pakai UA Chrome biasa.
 app.userAgentFallback =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" +
@@ -83,24 +86,32 @@ function applyChromeHeaders(wc) {
   });
 }
 
-// --- FUNGSI JENDELA LOGIN MANDIRI (Bypass Blokir Google) ---
+// --- FUNGSI JENDELA LOGIN MANDIRI (TRIK 2) ---
 function openLoginWindow(url, partition, callback) {
   const loginWin = new BrowserWindow({
     width: 600,
     height: 800,
     autoHideMenuBar: true,
     webPreferences: {
-      partition: partition,
+      partition: partition, 
       contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true, // Wajib true agar mirip Chrome asli
       userAgent: app.userAgentFallback
     }
   });
   
-  applyChromeHeaders(loginWin.webContents);
+  loginWin.webContents.session.webRequest.onBeforeSendHeaders((details, cb) => {
+    const h = details.requestHeaders;
+    delete h["X-Requested-With"];
+    h["User-Agent"] = app.userAgentFallback;
+    cb({ requestHeaders: h });
+  });
+
   loginWin.loadURL(url);
   
   loginWin.webContents.on('did-navigate', (event, newUrl) => {
-    if (!newUrl.includes("accounts.google.com") && !newUrl.includes("login")) {
+    if (!newUrl.includes("accounts.google.com") && !newUrl.includes("signin")) {
       loginWin.close();
       if(callback) callback();
     }
@@ -252,7 +263,6 @@ function setupUpdater() {
     manualCheck = false;
   });
 
-  // --- FITUR BARU: Menampilkan progress download di Judul Jendela ---
   autoUpdater.on("download-progress", (progressObj) => {
     if (win && !win.isDestroyed()) {
       let percent = Math.round(progressObj.percent);
@@ -272,7 +282,7 @@ function setupUpdater() {
   });
   autoUpdater.on("update-downloaded", (info) => {
     updateReady = info.version;
-    if (win && !win.isDestroyed()) win.setTitle("Menu AI"); // Kembalikan judul semula
+    if (win && !win.isDestroyed()) win.setTitle("Menu AI"); 
     refreshTray();
     msg({
       type: "question", title: "Menu AI", buttons: ["Perbarui sekarang", "Nanti"], defaultId: 0, cancelId: 1,
