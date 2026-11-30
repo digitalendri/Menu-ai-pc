@@ -11,11 +11,11 @@ const ICON_PATH = path.join(__dirname, "icon.png");
 
 let win = null;
 let tray = null;
-let trayOk = false;         // true kalau ikon tray berhasil dibuat
-let quitting = false;          // true hanya kalau aplikasi benar-benar mau ditutup
-let updateReady = null;        // nomor versi yang sudah diunduh dan siap dipasang
-let forwardCombos = new Set(); // pintasan dari index.html yang harus tetap jalan saat mengetik di jendela AI
-let globalAccel = null;        // pintasan global yang sedang terpasang
+let trayOk = false;
+let quitting = false;
+let updateReady = null;
+let forwardCombos = new Set();
+let globalAccel = null;
 const views = new Map();
 let seq = 0;
 
@@ -28,12 +28,9 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false },
   });
   win.loadFile("index.html");
-  // Tombol tutup (X) hanya menyembunyikan jendela ke tray. Keluar sungguhan lewat menu tray.
-  // Kalau ikon tray gagal dibuat, jendela tidak disembunyikan supaya aplikasi tidak "hilang" tanpa jalan kembali.
   win.on("close", (e) => {
     if (!quitting && trayOk) { e.preventDefault(); win.hide(); }
   });
-  // Windows sedang dimatikan, restart, atau logout: jangan tahan jendela di tray, biarkan benar-benar tertutup.
   win.on("session-end", () => { quitting = true; });
   win.on("closed", () => { win = null; views.clear(); });
 }
@@ -65,14 +62,11 @@ const box = (a) => ({
   width: Math.max(1, Math.round(a.width)), height: Math.max(1, Math.round(a.height)),
 });
 
-// Item bertanda "menuai-profile:<id>" dapat penyimpanan login sendiri; lainnya berbagi satu.
-// PATCH: default sekarang unik per judul (nama AI), supaya tiap AI punya session sendiri.
 function partitionOf(title) {
   const m = /^menuai-profile:(.+)$/.exec(title || "");
   return "persist:menuai_" + (m ? m[1] : (title || "shared")).replace(/[^A-Za-z0-9_]/g, "_");
 }
 
-// PATCH: samakan UA & Client Hints dengan Chrome asli, untuk webContents apa pun (termasuk popup).
 function applyChromeHeaders(wc) {
   const chromeVer = process.versions.chrome.split(".")[0];
   const ua = app.userAgentFallback;
@@ -88,18 +82,41 @@ function applyChromeHeaders(wc) {
   });
 }
 
-const ops = {
-  openWebView(a) {
+// --- FUNGSI BARU: JENDELA LOGIN MANDIRI (Bypass Blokir Google) ---
+function openLoginWindow(url, partition, callback) {
+  const loginWin = new BrowserWindow({
+    width: 600,
+    height: 800,
+    autoHideMenuBar: true,
+    webPreferences: {
+      partition: partition,
+      contextIsolation: true,
+      userAgent: app.userAgentFallback
+    }
+  });
+  
+  applyChromeHeaders(loginWin.webContents);
+  loginWin.loadURL(url);
+  
+  // Jika URL berubah (misal dari accounts.google.com ke gemini.google.com), berarti login sukses!
+  loginWin.webContents.on('did-navigate', (event, newUrl) => {
+    if (!newUrl.includes("accounts.google.com") && !newUrl.includes("login")) {
+      loginWin.close();
+      if(callback) callback();
+    }
+  });
+}
+
+// --- FUNGSI UTAMA UNTUK MEMBUKA WEBVIEW ---
+function openActualWebView(a) {
     const v = new WebContentsView({ webPreferences: { partition: partitionOf(a.title), contextIsolation: true } });
     const id = "v" + (++seq);
     views.set(id, v);
     v.setBounds(box(a));
-    win.contentView.addChildView(v);
+    if (win) win.contentView.addChildView(v);
 
-    // PATCH: pasang UA & Client Hints Chrome asli
     applyChromeHeaders(v.webContents);
 
-    // PATCH: popup (mis. login Google) juga harus pakai UA & header yang sama
     v.webContents.setWindowOpenHandler(() => ({
       action: "allow",
       overrideBrowserWindowOptions: {
@@ -111,8 +128,6 @@ const ops = {
       applyChromeHeaders(wc);
     });
 
-    // Tombol yang ditekan di dalam jendela AI tidak sampai ke index.html, jadi pintasan yang
-    // terdaftar dicegat di sini lalu diteruskan ke menu aplikasi.
     v.webContents.on("before-input-event", (event, input) => {
       if (input.type !== "keyDown" || input.isAutoRepeat) return;
       const c = comboFromInput(input);
@@ -123,6 +138,20 @@ const ops = {
     });
     v.webContents.loadURL(a.url).catch(() => {});
     return { id };
+}
+
+const ops = {
+  openWebView(a) {
+    // TRIK: Jika URL-nya Google, buka jendela login dulu
+    if (a.url.includes("google.com") || a.url.includes("gemini.google.com")) {
+      openLoginWindow(a.url, partitionOf(a.title), () => {
+        openActualWebView(a);
+      });
+      return { id: "v" + (++seq) }; // Return ID palsu agar UI tidak error
+    }
+    
+    // Jika bukan Google, jalankan fungsi normal
+    return openActualWebView(a);
   },
   hide(a) { const v = views.get(a.id); if (v) v.setVisible(false); },
   show(a) { const v = views.get(a.id); if (v) v.setVisible(true); },
@@ -145,7 +174,6 @@ ipcMain.handle("ib", (e, { m, a }) => {
   return ops[m](a || {});
 });
 
-// Daftar pintasan dari index.html yang harus ikut bekerja saat fokus ada di jendela AI.
 ipcMain.handle("keys", (e, a) => {
   const list = a && Array.isArray(a.combos) ? a.combos : [];
   forwardCombos = new Set(list.filter((c) => typeof c === "string").slice(0, 200));
@@ -202,7 +230,7 @@ function msg(options) {
 
 function installUpdate() {
   if (!autoUpdater) return;
-  quitting = true; // supaya jendela tidak hanya disembunyikan ke tray saat dipasang
+  quitting = true;
   autoUpdater.quitAndInstall(true, true);
 }
 
@@ -248,7 +276,6 @@ function setupUpdater() {
 }
 
 // ---------- Mulai ----------
-// Hanya satu salinan aplikasi yang boleh jalan. Membuka yang kedua memunculkan jendela yang sudah ada.
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -262,5 +289,4 @@ if (!app.requestSingleInstanceLock()) {
 
 app.on("before-quit", () => { quitting = true; });
 app.on("will-quit", () => { globalShortcut.unregisterAll(); });
-// Aplikasi tetap hidup di tray walau jendela disembunyikan; berhenti hanya kalau memang diminta keluar.
 app.on("window-all-closed", () => { if (quitting) app.quit(); });
