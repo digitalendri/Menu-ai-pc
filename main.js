@@ -28,6 +28,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false },
   });
   win.loadFile("index.html");
+  
   win.on("close", (e) => {
     if (!quitting && trayOk) { e.preventDefault(); win.hide(); }
   });
@@ -82,7 +83,7 @@ function applyChromeHeaders(wc) {
   });
 }
 
-// --- FUNGSI BARU: JENDELA LOGIN MANDIRI (Bypass Blokir Google) ---
+// --- FUNGSI JENDELA LOGIN MANDIRI (Bypass Blokir Google) ---
 function openLoginWindow(url, partition, callback) {
   const loginWin = new BrowserWindow({
     width: 600,
@@ -98,7 +99,6 @@ function openLoginWindow(url, partition, callback) {
   applyChromeHeaders(loginWin.webContents);
   loginWin.loadURL(url);
   
-  // Jika URL berubah (misal dari accounts.google.com ke gemini.google.com), berarti login sukses!
   loginWin.webContents.on('did-navigate', (event, newUrl) => {
     if (!newUrl.includes("accounts.google.com") && !newUrl.includes("login")) {
       loginWin.close();
@@ -147,10 +147,8 @@ const ops = {
       openLoginWindow(a.url, partitionOf(a.title), () => {
         openActualWebView(a);
       });
-      return { id: "v" + (++seq) }; // Return ID palsu agar UI tidak error
+      return { id: "v" + (++seq) };
     }
-    
-    // Jika bukan Google, jalankan fungsi normal
     return openActualWebView(a);
   },
   hide(a) { const v = views.get(a.id); if (v) v.setVisible(false); },
@@ -253,6 +251,17 @@ function setupUpdater() {
     if (manualCheck) msg({ type: "info", title: "Menu AI", message: "Versi " + info.version + " ditemukan.", detail: "Sedang diunduh di latar belakang. Kamu akan diberi tahu kalau sudah siap." });
     manualCheck = false;
   });
+
+  // --- FITUR BARU: Menampilkan progress download di Judul Jendela ---
+  autoUpdater.on("download-progress", (progressObj) => {
+    if (win && !win.isDestroyed()) {
+      let percent = Math.round(progressObj.percent);
+      let mbTransferred = (progressObj.transferred / 1024 / 1024).toFixed(1);
+      let mbTotal = (progressObj.total / 1024 / 1024).toFixed(1);
+      win.setTitle(`Mengunduh Update... ${percent}% (${mbTransferred} MB / ${mbTotal} MB)`);
+    }
+  });
+
   autoUpdater.on("update-not-available", () => {
     if (manualCheck) msg({ type: "info", title: "Menu AI", message: "Kamu sudah memakai versi terbaru (v" + app.getVersion() + ")." });
     manualCheck = false;
@@ -263,6 +272,7 @@ function setupUpdater() {
   });
   autoUpdater.on("update-downloaded", (info) => {
     updateReady = info.version;
+    if (win && !win.isDestroyed()) win.setTitle("Menu AI"); // Kembalikan judul semula
     refreshTray();
     msg({
       type: "question", title: "Menu AI", buttons: ["Perbarui sekarang", "Nanti"], defaultId: 0, cancelId: 1,
