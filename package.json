@@ -11,8 +11,7 @@
   "build": {
     "appId": "com.menuai.desktop",
     "productName": "Menu AI",
-    "files": ["main.js", "preload.js", "keys.js", "index.html", "icon.png"],
-    "win": { "target": "nsis", "icon": "icon.ico" },
+    "files": ["main.js", "preload.js", "keys.js", "stealth.js", "index.html", "icon.png"],
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
